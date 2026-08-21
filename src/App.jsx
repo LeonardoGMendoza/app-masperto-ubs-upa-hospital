@@ -10,7 +10,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import './App.css';
 
-// ── Zona Leste fallback data ──────────────────────────────────────────────────
+// ── Zona Leste / São Paulo fallback data ──────────────────────────────────────
 const FALLBACK = [
   { id: 9001, name: 'UBS Itaquera', type: 'UBS', lat: -23.5394491, lon: -46.4551811, address: 'Itaquera, São Paulo – SP' },
   { id: 9002, name: 'Hospital Santa Marcelina – Itaquera', type: 'Hospital', lat: -23.5542809, lon: -46.4613548, address: 'R. Santa Marcelina, 177 – Itaquera' },
@@ -22,6 +22,7 @@ const FALLBACK = [
   { id: 9008, name: 'UBS Pedro de Souza Campos', type: 'UBS', lat: -23.503142, lon: -46.4839706, address: 'São Paulo – SP' },
   { id: 9009, name: 'UPA Penha', type: 'UPA', lat: -23.5199, lon: -46.5309, address: 'Penha, São Paulo – SP' },
   { id: 9010, name: 'AMA/UBS Jardim Nordeste', type: 'AMA', lat: -23.5064, lon: -46.4715, address: 'Jardim Nordeste, São Paulo – SP' },
+  { id: 9011, name: 'AMA/UBS Sítio da Casa Pintada', type: 'AMA', lat: -23.5141, lon: -46.4458, address: 'Av. Maria Santana, 1069 – Jardim Casa Pintada, São Paulo – SP' },
 ];
 
 function App() {
@@ -156,13 +157,17 @@ function App() {
 
   const fetchFacilities = async (lat, lon, refLoc) => {
     setLoading(true); setShowSearchBtn(false);
-    const radius = 8000;
-    const query = `[out:json][timeout:30];
+    const radius = 15000; // aumentado de 8km para 15km para cobrir toda a cidade
+    const query = `[out:json][timeout:45];
 (
   node["amenity"~"hospital|clinic|doctors|health_post"](around:${radius},${lat},${lon});
   way["amenity"~"hospital|clinic|doctors|health_post"](around:${radius},${lat},${lon});
   node["healthcare"~"hospital|clinic|centre|doctor"](around:${radius},${lat},${lon});
   way["healthcare"~"hospital|clinic|centre|doctor"](around:${radius},${lat},${lon});
+  node["amenity"="social_facility"]["social_facility"="ambulatory_care"](around:${radius},${lat},${lon});
+  way["amenity"="social_facility"]["social_facility"="ambulatory_care"](around:${radius},${lat},${lon});
+  node["name"~"UBS|UBSF|USF|UPA|AMA|Hospital|Pronto|Saúde",i](around:${radius},${lat},${lon});
+  way["name"~"UBS|UBSF|USF|UPA|AMA|Hospital|Pronto|Saúde",i](around:${radius},${lat},${lon});
 );
 out center;`;
     try {
@@ -184,19 +189,26 @@ out center;`;
         const dist = calcDist(refLat, refLon, elLat, elLon);
         let type = 'Clínica';
         const amenity = el.tags.amenity || ''; const hc = el.tags.healthcare || '';
-        if (amenity === 'hospital' || hc === 'hospital') type = 'Hospital';
-        else if (el.tags.name?.match(/UPA/i)) type = 'UPA';
-        else if (el.tags.name?.match(/UBS|UBSF|USF|Unidade B/i)) type = 'UBS';
-        else if (el.tags.name?.match(/AMA\b/i)) type = 'AMA';
+        const name = el.tags.name || '';
+        const operator = el.tags.operator || '';
+        if (amenity === 'hospital' || hc === 'hospital' || name.match(/hospital/i)) type = 'Hospital';
+        else if (name.match(/UPA/i) || operator.match(/UPA/i)) type = 'UPA';
+        else if (name.match(/AMA\b/i) || operator.match(/AMA\b/i)) type = 'AMA';
+        else if (name.match(/UBS|UBSF|USF|Unidade B|Unidade de Sa/i) || operator.match(/UBS|SUS/i)) type = 'UBS';
         else if (amenity === 'doctors') type = 'Médico';
         const street = el.tags['addr:street'];
         const num = el.tags['addr:housenumber'];
-        return { id: el.id, name: el.tags.name, type, lat: elLat, lon: elLon, distance: dist, address: street ? `${street}${num ? ', ' + num : ''} – SP` : 'São Paulo – SP' };
-      }).filter(Boolean).sort((a, b) => a.distance - b.distance).slice(0, 60);
-      setFacilities(items.length > 0 ? items : withDist(FALLBACK, refLat, refLon));
+        return { id: el.id, name, type, lat: elLat, lon: elLon, distance: dist, address: street ? `${street}${num ? ', ' + num : ''} – SP` : 'São Paulo – SP' };
+      }).filter(Boolean).sort((a, b) => a.distance - b.distance).slice(0, 80);
+      // Mescla resultados do Overpass com o FALLBACK (itens do FALLBACK que não estão na lista)
+      const apiNames = new Set(items.map(i => i.name));
+      const fallbackExtras = withDist(FALLBACK, refLat, refLon).filter(f => !apiNames.has(f.name));
+      const merged = [...items, ...fallbackExtras].sort((a, b) => a.distance - b.distance).slice(0, 100);
+      setFacilities(merged.length > 0 ? merged : withDist(FALLBACK, refLat, refLon));
     } catch { setFacilities(withDist(FALLBACK, lat, lon)); }
     finally { setLoading(false); }
   };
+
 
   const withDist = (arr, lat, lon) =>
     arr.map(f => ({ ...f, distance: calcDist(lat, lon, f.lat, f.lon) })).sort((a, b) => a.distance - b.distance);
@@ -225,7 +237,7 @@ out center;`;
     if (e.key === 'Enter' && searchQuery.trim() !== '') {
       setLoading(true);
       try {
-        const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}`);
+        const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(searchQuery)}`);
         const data = await resp.json();
         if (data && data.length > 0) {
           const loc = { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
