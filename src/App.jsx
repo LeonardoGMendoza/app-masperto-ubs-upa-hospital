@@ -8,6 +8,7 @@ import MapComponent from './MapComponent';
 import { auth, loginWithGoogle, logout, addPoints, updateUserData, db } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
+import { useLanguage, LanguageSelector } from './i18n.jsx';
 import './App.css';
 
 // ── Zona Leste / São Paulo fallback data ──────────────────────────────────────
@@ -26,6 +27,9 @@ const FALLBACK = [
 ];
 
 function App() {
+  const { t } = useLanguage();
+  const typeLabel = (type) => type === 'Residência' ? t('typeHome') : type === 'Escritório' ? t('typeWork') : type;
+
   const [userLocation, setUserLocation] = useState(null);
   const [facilities, setFacilities] = useState([]);
   const [activeFacility, setActiveFacility] = useState(null);
@@ -76,7 +80,7 @@ function App() {
       await loginWithGoogle();
     } catch (error) {
       console.error(error);
-      alert("Erro ao fazer login com o Google.");
+      alert(t('errorGoogleLogin'));
     }
   };
 
@@ -91,10 +95,10 @@ function App() {
   };
 
   const saveHomeWork = async () => {
-    if (!currentUser) { alert("Faça login primeiro."); return; }
+    if (!currentUser) { alert(t('pleaseLoginFirst')); return; }
     await updateUserData(currentUser.uid, { home: homeInput, work: workInput });
     setUserData(prev => ({...prev, home: homeInput, work: workInput}));
-    alert("Salvo com sucesso!");
+    alert(t('savedSuccess'));
   };
 
   // ── Route to Home or Work ──────────────────────────────────────────────────
@@ -115,17 +119,17 @@ function App() {
         const lon = parseFloat(data[0].lon);
         const pseudoFac = {
           id: 'custom-' + placeType,
-          name: placeType === 'home' ? 'Casa' : 'Trabalho',
+          name: placeType === 'home' ? t('home') : t('work'),
           type: placeType === 'home' ? 'Residência' : 'Escritório',
           lat, lon, address
         };
         startNav(pseudoFac);
       } else {
-        alert('Endereço não encontrado pelo GPS. Edite em Perfil > Casa e Trabalho.');
+        alert(t('addressNotFoundGps'));
       }
     } catch (e) {
       console.error(e);
-      alert('Erro ao buscar o endereço salvo.');
+      alert(t('errorFetchSavedAddress'));
     } finally {
       setLoading(false);
     }
@@ -237,7 +241,8 @@ out center;`;
     if (e.key === 'Enter' && searchQuery.trim() !== '') {
       setLoading(true);
       try {
-        const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(searchQuery)}`);
+        const countryCodes = 'ar,bo,br,ca,cl,cn,co,kr,cr,sv,ec,es,us,fr,hn,il,it,jp,mx,no,pa,py,nl,pe,pt,gb,ru,se,ch,uy';
+        const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=${countryCodes}&q=${encodeURIComponent(searchQuery)}`);
         const data = await resp.json();
         if (data && data.length > 0) {
           const loc = { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
@@ -245,11 +250,11 @@ out center;`;
           setCurrentSearchCenter(loc);
           fetchFacilities(loc.lat, loc.lon, loc);
         } else {
-          alert('Local não encontrado.');
+          alert(t('placeNotFound'));
         }
       } catch (e) {
         console.error('Search error:', e);
-        alert('Erro ao buscar local.');
+        alert(t('errorSearchPlace'));
       } finally {
         setLoading(false);
       }
@@ -323,7 +328,7 @@ out center;`;
         <div className="loading-overlay">
           <div className="loading-card">
             <div className="spinner" />
-            <p>{routeLoading ? 'Calculando rota…' : 'Carregando mapa…'}</p>
+            <p>{routeLoading ? t('loadingRoute') : t('loadingMap')}</p>
           </div>
         </div>
       )}
@@ -346,7 +351,7 @@ out center;`;
               <img src={currentUser.photoURL} alt="Avatar" className="sidebar-avatar" />
               <div className="sidebar-user-info">
                 <div className="sidebar-username">{currentUser.displayName}</div>
-                <button className="sidebar-profile-btn" onClick={() => setProfileOpen(true)}>Ver perfil</button>
+                <button className="sidebar-profile-btn" onClick={() => setProfileOpen(true)}>{t('viewProfile')}</button>
               </div>
             </div>
           ) : (
@@ -355,9 +360,9 @@ out center;`;
                 <User size={28} color="#9CA3AF" />
               </div>
               <div className="sidebar-user-info">
-                <div className="sidebar-username">Olá, Convidado</div>
+                <div className="sidebar-username">{t('helloGuest')}</div>
                 <button className="sidebar-login-btn" onClick={handleLogin}>
-                  Login com Google
+                  {t('loginGoogle')}
                 </button>
               </div>
             </div>
@@ -365,20 +370,24 @@ out center;`;
         </div>
         <div className="sidebar-menu">
           <div className="sidebar-item" onClick={() => setSidebarOpen(false)}>
-            <Map size={22} /> Planejar percurso
+            <Map size={22} /> {t('planRoute')}
           </div>
           <div className="sidebar-item">
-            <Inbox size={22} /> Caixa de entrada <div className="dot" />
+            <Inbox size={22} /> {t('inbox')} <div className="dot" />
           </div>
           <div className="sidebar-item">
-            <Settings size={22} /> Configurações
+            <Settings size={22} /> {t('settings')}
           </div>
           <div className="sidebar-item">
-            <HelpCircle size={22} /> Ajuda e comentários
+            <HelpCircle size={22} /> {t('helpFeedback')}
+          </div>
+          <div className="sidebar-item" style={{ justifyContent: 'space-between' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>🌐 {t('language')}</span>
+            <LanguageSelector />
           </div>
           {currentUser && (
             <div className="sidebar-item" onClick={handleLogout} style={{color: '#DC2626'}}>
-              <Power size={22} color="#DC2626" /> Sair
+              <Power size={22} color="#DC2626" /> {t('logout')}
             </div>
           )}
         </div>
@@ -390,7 +399,7 @@ out center;`;
           <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setProfileOpen(false)}>
             <ArrowLeft size={24} color="#111827" />
           </button>
-          <h2>Perfil</h2>
+          <h2>{t('profile')}</h2>
           <div style={{width: 24}}></div>
         </div>
         <div className="profile-content">
@@ -399,13 +408,13 @@ out center;`;
             <h3>{currentUser?.displayName}</h3>
             
             <div className="profile-stats">
-              <div className="profile-points-label">PONTOS</div>
+              <div className="profile-points-label">{t('points')}</div>
               <div className="profile-points-value">
                 <Shield size={24} fill="#0ea5e9" color="#0284c7" />
                 {userData.points || 0}
               </div>
               <div className="profile-joined">
-                Juntou-se em {userData.joinedAt ? new Date(userData.joinedAt).getFullYear() : new Date().getFullYear()}
+                {t('joinedIn', { year: userData.joinedAt ? new Date(userData.joinedAt).getFullYear() : new Date().getFullYear() })}
               </div>
             </div>
             <div className="profile-humor-icon" style={{margin: '0 auto 20px', display: 'flex', justifyContent: 'center'}}>
@@ -438,13 +447,13 @@ out center;`;
             </div>
             
             <p style={{fontSize: '0.85rem', color: '#6B7280', margin: '14px 20px 10px'}}>
-              Outros motoristas podem ver seu nome de usuário e Humor
+              {t('otherDriversSeeInfo')}
             </p>
           </div>
 
           <div className="profile-settings-list">
             <div className="profile-setting-item" onClick={() => setInvisible(!invisible)} style={{cursor: 'pointer'}}>
-              Ficar invisível
+              {t('goInvisible')}
               <div style={{width: 44, height: 24, background: invisible ? '#34D399' : '#E5E7EB', borderRadius: 12, position: 'relative', transition: '0.3s'}}>
                 <div style={{width: 20, height: 20, background: '#fff', borderRadius: 10, position: 'absolute', top: 2, left: invisible ? 22 : 2, boxShadow: '0 1px 3px rgba(0,0,0,.2)', transition: '0.3s'}}></div>
               </div>
@@ -453,8 +462,8 @@ out center;`;
               <div className="profile-setting-left">
                 <Award size={22} color="#6B7280" />
                 <div>
-                  <div>Conquistas</div>
-                  <div className="profile-setting-sub">1 novo distintivo</div>
+                  <div>{t('achievements')}</div>
+                  <div className="profile-setting-sub">{t('newBadge')}</div>
                 </div>
               </div>
               <div style={{display: 'flex', alignItems: 'center', gap: 6}}>
@@ -465,14 +474,14 @@ out center;`;
             <div className="profile-setting-item" onClick={() => setAccountOpen(true)}>
               <div className="profile-setting-left">
                 <User size={22} color="#6B7280" />
-                Conta e login
+                {t('accountLogin')}
               </div>
               <ChevronRight size={20} color="#D1D5DB" />
             </div>
             <div className="profile-setting-item" onClick={() => setHomeWorkOpen(true)}>
               <div className="profile-setting-left">
                 <HomeIcon size={22} color="#6B7280" />
-                Casa e trabalho
+                {t('homeAndWork')}
               </div>
               <ChevronRight size={20} color="#D1D5DB" />
             </div>
@@ -488,7 +497,7 @@ out center;`;
           <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setHomeWorkOpen(false)}>
             <ArrowLeft size={24} color="#111827" />
           </button>
-          <div className="sub-modal-title">Casa e trabalho</div>
+          <div className="sub-modal-title">{t('homeAndWork')}</div>
         </div>
         <div className="sub-modal-content">
           <div className="sub-modal-banner" style={{textAlign: 'center', padding: '24px 20px 16px', background: '#F8FAFC'}}>
@@ -507,16 +516,16 @@ out center;`;
               <div style={{position: 'absolute', bottom: -5, left: -20, right: -20, height: 22, background: '#9CA3AF', borderTop: '3px solid #374151', borderRadius: '50%'}}></div>
               <div style={{position: 'absolute', bottom: 5, left: 10, right: 10, height: 4, background: '#D1D5DB'}}></div>
             </div>
-            <h3 style={{fontSize: '1.25rem', fontWeight: 800, marginBottom: 8}}>O Waze te dá cobertura</h3>
-            <p style={{fontSize: '0.9rem', color: '#4B5563', lineHeight: 1.4}}>Receba atualizações do trânsito personalizadas para seu percurso diário ao configurar sua casa e trabalho</p>
+            <h3 style={{fontSize: '1.25rem', fontWeight: 800, marginBottom: 8}}>{t('wazeGivesCoverage')}</h3>
+            <p style={{fontSize: '0.9rem', color: '#4B5563', lineHeight: 1.4}}>{t('trafficUpdatesDesc')}</p>
           </div>
           <div className="sub-modal-list">
             <div className="sub-modal-list-item" style={{flexDirection: 'column', alignItems: 'stretch'}} onClick={() => !editingHome && setEditingHome(true)}>
               <div style={{display: 'flex', gap: 16, alignItems: 'center', width: '100%'}}>
                 <HomeIcon size={24} className="sub-modal-list-icon" color="#6B7280" />
                 <div className="sub-modal-list-text">
-                  <div className="sub-modal-list-title">Casa</div>
-                  <div className="sub-modal-list-desc">{userData.home || 'Toque para adicionar'}</div>
+                  <div className="sub-modal-list-title">{t('home')}</div>
+                  <div className="sub-modal-list-desc">{userData.home || t('tapToAdd')}</div>
                 </div>
                 {!editingHome && <Edit2 size={18} color="#9CA3AF" />}
               </div>
@@ -524,10 +533,10 @@ out center;`;
                 <div style={{marginTop: 12, display: 'flex', gap: 8}}>
                   <input 
                     className="sub-modal-input" style={{marginTop: 0, flex: 1}}
-                    placeholder="Digite o endereço da sua Casa"
+                    placeholder={t('enterHomeAddress')}
                     value={homeInput} onChange={e => setHomeInput(e.target.value)}
                   />
-                  <button className="sub-modal-save-btn" style={{marginTop: 0}} onClick={(e) => { e.stopPropagation(); saveHomeWork(); setEditingHome(false); }}>Salvar</button>
+                  <button className="sub-modal-save-btn" style={{marginTop: 0}} onClick={(e) => { e.stopPropagation(); saveHomeWork(); setEditingHome(false); }}>{t('save')}</button>
                 </div>
               )}
             </div>
@@ -536,8 +545,8 @@ out center;`;
               <div style={{display: 'flex', gap: 16, alignItems: 'center', width: '100%'}}>
                 <Briefcase size={24} className="sub-modal-list-icon" color="#6B7280" />
                 <div className="sub-modal-list-text">
-                  <div className="sub-modal-list-title">Trabalho</div>
-                  <div className="sub-modal-list-desc">{userData.work || 'Toque para adicionar'}</div>
+                  <div className="sub-modal-list-title">{t('work')}</div>
+                  <div className="sub-modal-list-desc">{userData.work || t('tapToAdd')}</div>
                 </div>
                 {!editingWork && <Edit2 size={18} color="#9CA3AF" />}
               </div>
@@ -545,10 +554,10 @@ out center;`;
                 <div style={{marginTop: 12, display: 'flex', gap: 8}}>
                   <input 
                     className="sub-modal-input" style={{marginTop: 0, flex: 1}}
-                    placeholder="Digite o endereço do seu Trabalho"
+                    placeholder={t('enterWorkAddress')}
                     value={workInput} onChange={e => setWorkInput(e.target.value)}
                   />
-                  <button className="sub-modal-save-btn" style={{marginTop: 0}} onClick={(e) => { e.stopPropagation(); saveHomeWork(); setEditingWork(false); }}>Salvar</button>
+                  <button className="sub-modal-save-btn" style={{marginTop: 0}} onClick={(e) => { e.stopPropagation(); saveHomeWork(); setEditingWork(false); }}>{t('save')}</button>
                 </div>
               )}
             </div>
@@ -562,37 +571,37 @@ out center;`;
           <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setAccountOpen(false)}>
             <ArrowLeft size={24} color="#111827" />
           </button>
-          <div className="sub-modal-title">Conta e login</div>
+          <div className="sub-modal-title">{t('accountLogin')}</div>
         </div>
         <div className="sub-modal-content">
           <div className="sub-modal-banner" style={{paddingBottom: 16}}>
-             <img src={currentUser?.photoURL || '/logo.png'} style={{width: 80, height: 80, borderRadius: '50%'}} alt="Avatar" />
+             <img src={currentUser?.photoURL || '/logo.png'} style={{width: 80, height: 80, borderRadius: '50%'}} alt={t('avatarAlt')} />
           </div>
           <div className="sub-modal-list">
             <div className="sub-modal-list-item">
               <div className="sub-modal-list-text">
-                <div className="sub-modal-list-title">Nome completo</div>
-                <div className="sub-modal-list-desc">{currentUser?.displayName || 'Convidado'}</div>
+                <div className="sub-modal-list-title">{t('fullName')}</div>
+                <div className="sub-modal-list-desc">{currentUser?.displayName || t('guest')}</div>
               </div>
             </div>
           </div>
-          <div style={{padding: '16px 20px', fontSize: '0.85rem', color: '#6B7280', fontWeight: 600}}>Dados de acesso</div>
+          <div style={{padding: '16px 20px', fontSize: '0.85rem', color: '#6B7280', fontWeight: 600}}>{t('accessData')}</div>
           <div className="sub-modal-list">
             <div className="sub-modal-list-item">
               <div className="sub-modal-list-icon">
                 <Shield size={24} color="#34A853" fill="#E8F5E9"/>
               </div>
               <div className="sub-modal-list-text">
-                <div className="sub-modal-list-title">E-mail (Google)</div>
-                <div className="sub-modal-list-desc">{currentUser?.email || 'Faça login para ver'}</div>
+                <div className="sub-modal-list-title">{t('emailGoogle')}</div>
+                <div className="sub-modal-list-desc">{currentUser?.email || t('loginToSee')}</div>
               </div>
             </div>
             <div className="sub-modal-list-item">
               <div className="sub-modal-list-text">
-                <div className="sub-modal-list-title">Data de nascimento</div>
-                <div className="sub-modal-list-desc">1 de janeiro de 1970</div>
+                <div className="sub-modal-list-title">{t('birthDate')}</div>
+                <div className="sub-modal-list-desc">{t('birthDateValue')}</div>
               </div>
-              <div className="sub-modal-list-action">Editar</div>
+              <div className="sub-modal-list-action">{t('edit')}</div>
             </div>
           </div>
         </div>
@@ -604,12 +613,12 @@ out center;`;
           <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setAchievementsOpen(false)}>
             <ArrowLeft size={24} color="#111827" />
           </button>
-          <div className="sub-modal-title">Conquistas</div>
+          <div className="sub-modal-title">{t('achievements')}</div>
         </div>
         <div className="sub-modal-content">
           <div className="achievements-level">
-            <div className="achievements-level-title">Nível</div>
-            <div className="achievements-level-name">Waze Adulto</div>
+            <div className="achievements-level-title">{t('level')}</div>
+            <div className="achievements-level-name">{t('wazeAdultLevel')}</div>
             <div className="achievements-badges">
               <Shield size={48} className="achievements-badge" color="#9CA3AF" />
               <Award size={48} className="achievements-badge active" color="#2563EB" />
@@ -621,11 +630,11 @@ out center;`;
           <div className="stats-row">
             <div className="stats-col">
               <div className="stats-col-val">{userData.points ? Math.floor(userData.points / 50) : 0}</div>
-              <div className="stats-col-lbl">Rotas Feitas</div>
+              <div className="stats-col-lbl">{t('routesCompleted')}</div>
             </div>
             <div className="stats-col">
               <div className="stats-col-val">{userData.points || 0}</div>
-              <div className="stats-col-lbl">Pontos Totais</div>
+              <div className="stats-col-lbl">{t('totalPoints')}</div>
             </div>
           </div>
         </div>
@@ -655,7 +664,7 @@ out center;`;
             <div className="nav-top-info">
               <span className="nav-top-name">{activeFacility?.name}</span>
               <span className="nav-top-type" style={{ color: typeColor(activeFacility?.type) }}>
-                {activeFacility?.type}
+                {typeLabel(activeFacility?.type)}
               </span>
             </div>
           </div>
@@ -672,33 +681,33 @@ out center;`;
                   </div>
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '700', color: '#111827', marginBottom: 2 }}>
-                  Por R. Principal - Caminho mais rápido
+                  {t('fastestRouteLabel')}
                 </div>
                 <div style={{ fontSize: '14px', color: '#4B5563', marginBottom: 12 }}>
-                  Melhor rota com as condições de trânsito atuais
+                  {t('bestRouteConditions')}
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
                   <div style={{ background: '#F9FAFB', padding: '4px 8px', borderRadius: 12, fontSize: '12px', fontWeight: '700', color: '#374151', display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #E5E7EB' }}>
                     <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#F59E0B' }}></div>
-                    Perigo
+                    {t('danger')}
                   </div>
                 </div>
 
                 <div className="nav-actions" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <button onClick={exitNav} style={{ background: '#EFF6FF', color: '#007AFF', padding: '14px', borderRadius: '24px', fontWeight: '700', fontSize: '16px', border: 'none', cursor: 'pointer' }}>
-                    Sair depois
+                    {t('exitLater')}
                   </button>
                   <button onClick={openInMaps} style={{ background: '#0099FF', color: '#FFF', padding: '14px', borderRadius: '24px', fontWeight: '700', fontSize: '16px', border: 'none', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
-                    Ir agora
+                    {t('goNow')}
                   </button>
                 </div>
               </>
             ) : (
               <div style={{ textAlign: 'center', color: '#6B7280', padding: '16px 0', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <div style={{ marginBottom: 16 }}>Calculando rota…</div>
+                <div style={{ marginBottom: 16 }}>{t('loadingRoute')}</div>
                 <button className="nav-btn-cancel" onClick={exitNav} style={{ maxWidth: 200 }}>
                   <X size={18} />
-                  Cancelar
+                  {t('cancel')}
                 </button>
               </div>
             )}
@@ -714,7 +723,7 @@ out center;`;
               <Search size={18} color="#6B7280" />
               <input 
                 type="text" 
-                placeholder="Para onde?" 
+                placeholder={t('searchPlaceholder')} 
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 onKeyDown={handleSearch}
@@ -726,17 +735,17 @@ out center;`;
             {/* Quick Home / Work Buttons */}
             <div className="quick-buttons-row">
               <div className="quick-btn" onClick={() => routeToPlace('home')}>
-                <HomeIcon size={18} /> Casa
+                <HomeIcon size={18} /> {t('home')}
               </div>
               <div className="quick-btn" onClick={() => routeToPlace('work')}>
-                <Briefcase size={18} style={{color: '#D97706'}} /> Trabalho
+                <Briefcase size={18} style={{color: '#D97706'}} /> {t('work')}
               </div>
             </div>
           </div>
 
           <div className={`search-area-wrap ${!showSearchBtn ? 'hidden' : ''}`} style={{top: 140}}>
             <button className="search-area-btn" onClick={searchNewArea}>
-              <MapPin size={15} /> Buscar nesta área
+              <MapPin size={15} /> {t('searchThisArea')}
             </button>
           </div>
 
@@ -754,20 +763,20 @@ out center;`;
                 <div className="sheet-handle" />
                 <div className="detail-header">
                   <div className="detail-type-badge" style={{ background: typeColor(activeFacility.type) + '20', color: typeColor(activeFacility.type) }}>
-                    {activeFacility.type}
+                    {typeLabel(activeFacility.type)}
                   </div>
                   <button className="close-btn" onClick={closeDetail}><X size={20} /></button>
                 </div>
                 <h2 className="detail-name">{activeFacility.name}</h2>
-                <p className="detail-dist"><MapPin size={14} color="#6B7280" /> {fmtDist(activeFacility.distance)} de distância</p>
+                <p className="detail-dist"><MapPin size={14} color="#6B7280" /> {t('distanceAway', { dist: fmtDist(activeFacility.distance) })}</p>
                 <div className="detail-rows">
                   <div className="detail-row">
                     <div className="detail-row-icon" style={{ background: typeColor(activeFacility.type) + '18' }}>
                       <Building2 size={18} color={typeColor(activeFacility.type)} />
                     </div>
                     <div>
-                      <div className="detail-row-label">Tipo de unidade</div>
-                      <div className="detail-row-value">{activeFacility.type}</div>
+                      <div className="detail-row-label">{t('unitType')}</div>
+                      <div className="detail-row-value">{typeLabel(activeFacility.type)}</div>
                     </div>
                   </div>
                   <div className="detail-row">
@@ -775,8 +784,8 @@ out center;`;
                       <Clock size={18} color="#16A34A" />
                     </div>
                     <div>
-                      <div className="detail-row-label">Status</div>
-                      <div className="detail-row-value status-open">● Disponível</div>
+                      <div className="detail-row-label">{t('status')}</div>
+                      <div className="detail-row-value status-open">● {t('available')}</div>
                     </div>
                   </div>
                   <div className="detail-row">
@@ -784,19 +793,19 @@ out center;`;
                       <MapPin size={18} color="#0284C7" />
                     </div>
                     <div>
-                      <div className="detail-row-label">Endereço</div>
+                      <div className="detail-row-label">{t('address')}</div>
                       <div className="detail-row-value">{activeFacility.address}</div>
                     </div>
                   </div>
                 </div>
                 <div className="facility-detail-actions">
                   <button className="btn-waze-primary" onClick={() => startNav(activeFacility)} style={{ flex: 1 }}>
-                    <Navigation2 size={18} /> Ir agora
+                    <Navigation2 size={18} /> {t('goNow')}
                   </button>
                   <button className="btn-waze-secondary" style={{ padding: '14px 20px' }} onClick={() => {
                     const text = `${activeFacility.name}\n${activeFacility.address}\nhttps://waze.com/ul?ll=${activeFacility.lat},${activeFacility.lon}`;
                     navigator.share ? navigator.share({ text }) : navigator.clipboard.writeText(text);
-                  }}>Compartilhar</button>
+                  }}>{t('share')}</button>
                 </div>
               </div>
             </div>
@@ -805,10 +814,10 @@ out center;`;
           {!detailOpen && (
             <div className="bottom-sheet">
               <div className="sheet-handle" />
-              <div className="sheet-label">UNIDADES PRÓXIMAS · {facilities.length} encontradas</div>
+              <div className="sheet-label">{t('nearbyUnitsCount', { n: facilities.length })}</div>
               <div className="facility-list">
                 {facilities.length === 0 && !loading && (
-                  <p className="empty-msg">Nenhuma unidade encontrada. Arraste o mapa e toque em "Buscar nesta área".</p>
+                  <p className="empty-msg">{t('noUnitsFound', { action: t('searchThisArea') })}</p>
                 )}
                 {facilities.map(fac => (
                   <div
@@ -821,7 +830,7 @@ out center;`;
                     </div>
                     <div className="fc-info">
                       <div className="fc-name">{fac.name}</div>
-                      <div className="fc-type" style={{ color: typeColor(fac.type) }}>{fac.type}</div>
+                      <div className="fc-type" style={{ color: typeColor(fac.type) }}>{typeLabel(fac.type)}</div>
                     </div>
                     <div className="fc-right">
                       <div className="fc-dist">{fmtDist(fac.distance)}</div>
