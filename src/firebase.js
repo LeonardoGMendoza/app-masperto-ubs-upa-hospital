@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithCredential, signOut } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithCredential, signOut, updateProfile } from "firebase/auth";
 import { getFirestore, doc, setDoc, getDoc, increment } from "firebase/firestore";
+import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { Capacitor } from "@capacitor/core";
 import { SocialLogin } from "@capgo/capacitor-social-login";
 
@@ -16,9 +17,25 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 
 const WEB_CLIENT_ID = "794570861236-rkldud2jcr6qhjbvg0thbv7n438ts8gp.apps.googleusercontent.com";
+
+export const uploadAvatar = async (uid, file) => {
+  const storageRef = ref(storage, `avatars/${uid}`);
+  await uploadBytes(storageRef, file);
+  const downloadURL = await getDownloadURL(storageRef);
+  
+  if (auth.currentUser) {
+    await updateProfile(auth.currentUser, { photoURL: downloadURL });
+  }
+  
+  const userRef = doc(db, "users", uid);
+  await setDoc(userRef, { photoURL: downloadURL }, { merge: true });
+  
+  return downloadURL;
+};
 
 let socialLoginInitialized = false;
 const ensureSocialLoginInitialized = async () => {

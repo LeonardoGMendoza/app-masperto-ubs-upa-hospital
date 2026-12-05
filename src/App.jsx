@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Search, SlidersHorizontal, Navigation2, Building2, X, ChevronRight, 
   MapPin, Clock, ArrowLeft, Menu, User, Map, Inbox, Settings, HelpCircle, Power,
-  Briefcase, Home as HomeIcon, Award, Shield, Edit2
+  Briefcase, Home as HomeIcon, Award, Shield, Edit2, Camera, CheckCircle
 } from 'lucide-react';
 import MapComponent from './MapComponent';
-import { auth, loginWithGoogle, logout, addPoints, updateUserData, db } from './firebase';
+import { auth, loginWithGoogle, logout, addPoints, updateUserData, db, uploadAvatar } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { useLanguage, LanguageSelector } from './i18n.jsx';
@@ -50,6 +50,17 @@ function App() {
   const [homeWorkOpen, setHomeWorkOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  
+  // Filter state
+  const [activeFilter, setActiveFilter] = useState('All'); // All, Hospital, UBS, UPA
+  
+  // Avatar state
+  const fileInputRef = useRef(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // Forms state
   const [homeInput, setHomeInput] = useState('');
@@ -91,6 +102,23 @@ function App() {
       setProfileOpen(false);
     } catch (error) {
       console.error(error);
+    }
+  };
+
+  const handleAvatarChange = async (e) => {
+    const file = e.target.files[0];
+    if (!file || !currentUser) return;
+    
+    setUploadingAvatar(true);
+    try {
+      const url = await uploadAvatar(currentUser.uid, file);
+      setCurrentUser(prev => ({ ...prev, photoURL: url }));
+      setUserData(prev => ({ ...prev, photoURL: url }));
+    } catch (error) {
+      console.error('Error uploading avatar:', error);
+      alert('Erro ao fazer upload da imagem.');
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -161,55 +189,102 @@ function App() {
 
   const fetchFacilities = async (lat, lon, refLoc) => {
     setLoading(true); setShowSearchBtn(false);
-    const radius = 15000; // aumentado de 8km para 15km para cobrir toda a cidade
+    const radius = 8000; // aumentado de 8km para 15km para cobrir toda a cidade
     const query = `[out:json][timeout:45];
 (
-  node["amenity"~"hospital|clinic|doctors|health_post"](around:${radius},${lat},${lon});
-  way["amenity"~"hospital|clinic|doctors|health_post"](around:${radius},${lat},${lon});
-  node["healthcare"~"hospital|clinic|centre|doctor"](around:${radius},${lat},${lon});
-  way["healthcare"~"hospital|clinic|centre|doctor"](around:${radius},${lat},${lon});
-  node["amenity"="social_facility"]["social_facility"="ambulatory_care"](around:${radius},${lat},${lon});
-  way["amenity"="social_facility"]["social_facility"="ambulatory_care"](around:${radius},${lat},${lon});
-  node["name"~"UBS|UBSF|USF|UPA|AMA|Hospital|Pronto|Saúde",i](around:${radius},${lat},${lon});
-  way["name"~"UBS|UBSF|USF|UPA|AMA|Hospital|Pronto|Saúde",i](around:${radius},${lat},${lon});
+  node["amenity"~"hospital|clinic|health_post"](around:${radius},${lat},${lon});
+  way["amenity"~"hospital|clinic|health_post"](around:${radius},${lat},${lon});
+  node["healthcare"~"hospital|clinic|centre"](around:${radius},${lat},${lon});
+  way["healthcare"~"hospital|clinic|centre"](around:${radius},${lat},${lon});
 );
 out center;`;
     try {
-      const resp = await fetch('https://overpass-api.de/api/interpreter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain', 'User-Agent': 'PerToSaude/1.0' },
-        body: query
-      });
-      const data = await resp.json();
+      const endpoints = [
+        'https://overpass-api.de/api/interpreter',
+        'https://overpass.kumi.systems/api/interpreter',
+        'https://overpass.openstreetmap.ru/api/interpreter'
+      ];
+      let data = null;
+      for (const url of endpoints) {
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain', 'User-Agent': 'PerToSaude/1.0' },
+            body: query
+          });
+          if (!resp.ok) throw new Error(`HTTP error ${resp.status}`);
+          data = await resp.json();
+          console.log('Overpass API success with server:', url);
+          break; // Stop loop if successful
+        } catch (err) {
+          console.warn('Overpass server failed:', url, err.message);
+        }
+      }
+      if (!data || !data.elements) {
+        throw new Error('Todos os servidores Overpass falharam');
+      }
       const refLat = refLoc?.lat ?? lat; const refLon = refLoc?.lon ?? lon;
-      const seen = new Set();
-      const items = data.elements.filter(el => {
-        if (!el.tags?.name) return false;
-        if (seen.has(el.tags.name)) return false;
-        seen.add(el.tags.name); return true;
-      }).map(el => {
+      let items = data.elements.filter(el => el.tags?.name).map(el => {
         const elLat = el.lat ?? el.center?.lat; const elLon = el.lon ?? el.center?.lon;
         if (!elLat || !elLon) return null;
+
+        const amenity = el.tags.amenity || '';
+        const hc = el.tags.healthcare || '';
+        const operatorType = (el.tags['operator:type'] || '').toLowerCase();
+        const ownership = (el.tags.ownership || '').toLowerCase();
+
+        // 1. Excluir estritamente particulares e consultórios médicos
+        if (amenity === 'doctors' || hc === 'doctor' || operatorType === 'private' || ownership === 'private') {
+          return null;
+        }
+
+        // 2. Identificar se é comprovadamente público
+        const isPublic = (operatorType === 'public' || operatorType === 'government' || ownership === 'public');
+
         const dist = calcDist(refLat, refLon, elLat, elLon);
         let type = 'Clínica';
-        const amenity = el.tags.amenity || ''; const hc = el.tags.healthcare || '';
         const name = el.tags.name || '';
         const operator = el.tags.operator || '';
+
         if (amenity === 'hospital' || hc === 'hospital' || name.match(/hospital/i)) type = 'Hospital';
         else if (name.match(/UPA/i) || operator.match(/UPA/i)) type = 'UPA';
         else if (name.match(/AMA\b/i) || operator.match(/AMA\b/i)) type = 'AMA';
         else if (name.match(/UBS|UBSF|USF|Unidade B|Unidade de Sa/i) || operator.match(/UBS|SUS/i)) type = 'UBS';
-        else if (amenity === 'doctors') type = 'Médico';
+
         const street = el.tags['addr:street'];
         const num = el.tags['addr:housenumber'];
-        return { id: el.id, name, type, lat: elLat, lon: elLon, distance: dist, address: street ? `${street}${num ? ', ' + num : ''} – SP` : 'São Paulo – SP' };
-      }).filter(Boolean).sort((a, b) => a.distance - b.distance).slice(0, 80);
+        return { 
+          id: el.id, name, type, lat: elLat, lon: elLon, distance: dist, isPublic,
+          address: street ? `${street}${num ? ', ' + num : ''} – SP` : 'São Paulo – SP' 
+        };
+      }).filter(Boolean).sort((a, b) => {
+        // Ordenação: Públicos primeiro, depois distância
+        if (a.isPublic && !b.isPublic) return -1;
+        if (!a.isPublic && b.isPublic) return 1;
+        return a.distance - b.distance;
+      });
+
+      const seen = new Set();
+      items = items.filter(el => {
+        if (seen.has(el.name)) return false;
+        seen.add(el.name); return true;
+      }).slice(0, 300); // Limite bastante aumentado
+
       // Mescla resultados do Overpass com o FALLBACK (itens do FALLBACK que não estão na lista)
       const apiNames = new Set(items.map(i => i.name));
-      const fallbackExtras = withDist(FALLBACK, refLat, refLon).filter(f => !apiNames.has(f.name));
-      const merged = [...items, ...fallbackExtras].sort((a, b) => a.distance - b.distance).slice(0, 100);
-      setFacilities(merged.length > 0 ? merged : withDist(FALLBACK, refLat, refLon));
-    } catch { setFacilities(withDist(FALLBACK, lat, lon)); }
+      const fallbackExtras = withDist(FALLBACK, refLat, refLon).filter(f => !apiNames.has(f.name) && f.distance <= 20);
+      const merged = [...items, ...fallbackExtras].sort((a, b) => {
+        // Assume FALLBACK items as public or default priority
+        const aIsPub = a.isPublic !== false;
+        const bIsPub = b.isPublic !== false;
+        if (aIsPub && !bIsPub) return -1;
+        if (!aIsPub && bIsPub) return 1;
+        return a.distance - b.distance;
+      }).slice(0, 350);
+      
+      const filteredFallback = withDist(FALLBACK, refLat, refLon).filter(f => f.distance <= 20);
+      setFacilities(merged.length > 0 ? merged : filteredFallback);
+    } catch { setFacilities(withDist(FALLBACK, lat, lon).filter(f => f.distance <= 20)); }
     finally { setLoading(false); }
   };
 
@@ -276,11 +351,6 @@ out center;`;
           distance: route.distance,
           duration: route.duration,
         });
-        
-        if (currentUser) {
-          await addPoints(currentUser.uid, 50);
-          setUserData(prev => ({...prev, points: (prev.points || 0) + 50}));
-        }
       }
     } catch (e) {
       console.error('Route fetch error:', e);
@@ -319,6 +389,10 @@ out center;`;
   const searchNewArea = () => {
     if (mapCenter) { setCurrentSearchCenter(mapCenter); fetchFacilities(mapCenter.lat, mapCenter.lon, mapCenter); }
   };
+
+  const filteredFacilities = activeFilter === 'All' 
+    ? facilities 
+    : facilities.filter(f => f.type === activeFilter);
 
   return (
     <div className="app-container">
@@ -372,13 +446,13 @@ out center;`;
           <div className="sidebar-item" onClick={() => setSidebarOpen(false)}>
             <Map size={22} /> {t('planRoute')}
           </div>
-          <div className="sidebar-item">
+          <div className="sidebar-item" onClick={() => { setSidebarOpen(false); setInboxOpen(true); }}>
             <Inbox size={22} /> {t('inbox')} <div className="dot" />
           </div>
-          <div className="sidebar-item">
+          <div className="sidebar-item" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>
             <Settings size={22} /> {t('settings')}
           </div>
-          <div className="sidebar-item">
+          <div className="sidebar-item" onClick={() => { setSidebarOpen(false); setHelpOpen(true); }}>
             <HelpCircle size={22} /> {t('helpFeedback')}
           </div>
           <div className="sidebar-item" style={{ justifyContent: 'space-between' }}>
@@ -404,7 +478,26 @@ out center;`;
         </div>
         <div className="profile-content">
           <div className="profile-card">
-            {currentUser && <img src={currentUser.photoURL} alt="Avatar" className="profile-card-avatar" />}
+            <input 
+              type="file" 
+              accept="image/*" 
+              ref={fileInputRef} 
+              style={{ display: 'none' }} 
+              onChange={handleAvatarChange} 
+            />
+            {currentUser && (
+              <div 
+                className="profile-avatar-wrapper" 
+                onClick={() => fileInputRef.current?.click()}
+                style={{ position: 'relative', cursor: 'pointer', display: 'inline-block' }}
+              >
+                <img src={currentUser.photoURL} alt="Avatar" className={`profile-card-avatar ${uploadingAvatar ? 'uploading' : ''}`} />
+                {uploadingAvatar && <div className="avatar-loading-overlay"><div className="spinner-small" /></div>}
+                <div className="avatar-edit-icon" style={{ position: 'absolute', bottom: 0, right: 0, background: '#0099FF', borderRadius: '50%', padding: '6px', color: 'white', display: 'flex' }}>
+                  <Camera size={16} />
+                </div>
+              </div>
+            )}
             <h3>{currentUser?.displayName}</h3>
             
             <div className="profile-stats">
@@ -640,11 +733,97 @@ out center;`;
         </div>
       </div>
 
+      {/* Filter Modal */}
+      <div className={`sub-modal ${filterOpen ? 'open' : ''}`}>
+        <div className="sub-modal-header">
+          <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setFilterOpen(false)}>
+            <ArrowLeft size={24} color="#111827" />
+          </button>
+          <div className="sub-modal-title">Filtros</div>
+        </div>
+        <div className="sub-modal-content">
+          <div className="sub-modal-list">
+            {['All', 'Hospital', 'UBS', 'UPA', 'AMA', 'Clínica'].map(type => (
+              <div key={type} className="sub-modal-list-item" onClick={() => { setActiveFilter(type); setFilterOpen(false); }}>
+                <div className="sub-modal-list-text">
+                  <div className="sub-modal-list-title" style={{ fontWeight: activeFilter === type ? 'bold' : 'normal' }}>
+                    {type === 'All' ? 'Mostrar Todos' : type}
+                  </div>
+                </div>
+                {activeFilter === type && <CheckCircle size={20} color="#0099FF" />}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Inbox Modal */}
+      <div className={`sub-modal ${inboxOpen ? 'open' : ''}`}>
+        <div className="sub-modal-header">
+          <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setInboxOpen(false)}>
+            <ArrowLeft size={24} color="#111827" />
+          </button>
+          <div className="sub-modal-title">{t('inbox')}</div>
+        </div>
+        <div className="sub-modal-content">
+          <div style={{ padding: '20px', textAlign: 'center', color: '#6B7280' }}>
+            <Inbox size={48} color="#D1D5DB" style={{ marginBottom: '16px' }} />
+            <p>Você não tem novas mensagens no momento.</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Settings Modal */}
+      <div className={`sub-modal ${settingsOpen ? 'open' : ''}`}>
+        <div className="sub-modal-header">
+          <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setSettingsOpen(false)}>
+            <ArrowLeft size={24} color="#111827" />
+          </button>
+          <div className="sub-modal-title">{t('settings')}</div>
+        </div>
+        <div className="sub-modal-content">
+          <div className="sub-modal-list">
+            <div className="sub-modal-list-item">
+              <div className="sub-modal-list-text">
+                <div className="sub-modal-list-title">Notificações</div>
+              </div>
+              <div style={{width: 44, height: 24, background: '#34D399', borderRadius: 12, position: 'relative'}}>
+                <div style={{width: 20, height: 20, background: '#fff', borderRadius: 10, position: 'absolute', top: 2, left: 22}}></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Help Modal */}
+      <div className={`sub-modal ${helpOpen ? 'open' : ''}`}>
+        <div className="sub-modal-header">
+          <button className="close-btn" style={{ background: 'transparent' }} onClick={() => setHelpOpen(false)}>
+            <ArrowLeft size={24} color="#111827" />
+          </button>
+          <div className="sub-modal-title">{t('helpFeedback')}</div>
+        </div>
+        <div className="sub-modal-content">
+          <div style={{ padding: '20px' }}>
+            <h3 style={{ marginBottom: '10px' }}>Como podemos ajudar?</h3>
+            <textarea 
+              placeholder="Descreva seu problema ou sugestão..." 
+              style={{ width: '100%', height: '100px', padding: '10px', borderRadius: '8px', border: '1px solid #D1D5DB', marginBottom: '16px' }}
+            />
+            <button 
+              onClick={() => { alert('Feedback enviado com sucesso!'); setHelpOpen(false); }}
+              style={{ width: '100%', background: '#0099FF', color: 'white', padding: '12px', borderRadius: '8px', border: 'none', fontWeight: 'bold' }}
+            >
+              Enviar
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Map (now using MapLibre) */}
       <MapComponent
         userLocation={userLocation}
-        facilities={facilities}
+        facilities={filteredFacilities}
         activeFacility={activeFacility}
         onFacilitySelect={openDetail}
         onMapMove={handleMapMove}
@@ -694,13 +873,26 @@ out center;`;
                 </div>
 
                 <div className="nav-actions" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <button onClick={exitNav} style={{ background: '#EFF6FF', color: '#007AFF', padding: '14px', borderRadius: '24px', fontWeight: '700', fontSize: '16px', border: 'none', cursor: 'pointer' }}>
-                    {t('exitLater')}
+                  <button onClick={async () => {
+                    if (currentUser) {
+                      await addPoints(currentUser.uid, 50);
+                      setUserData(prev => ({...prev, points: (prev.points || 0) + 50}));
+                      alert('Parabéns! Você ganhou 50 pontos por concluir o trajeto.');
+                    } else {
+                      alert('Trajeto concluído! Faça login para acumular pontos.');
+                    }
+                    exitNav();
+                  }} style={{ background: '#10B981', color: '#FFF', padding: '14px', borderRadius: '24px', fontWeight: '700', fontSize: '16px', border: 'none', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
+                    <CheckCircle size={20} />
+                    Cheguei
                   </button>
                   <button onClick={openInMaps} style={{ background: '#0099FF', color: '#FFF', padding: '14px', borderRadius: '24px', fontWeight: '700', fontSize: '16px', border: 'none', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
                     {t('goNow')}
                   </button>
                 </div>
+                <button onClick={exitNav} style={{ background: 'transparent', color: '#6B7280', padding: '10px', marginTop: '12px', width: '100%', fontWeight: '600', fontSize: '14px', border: 'none', cursor: 'pointer' }}>
+                  Cancelar Navegação
+                </button>
               </>
             ) : (
               <div style={{ textAlign: 'center', color: '#6B7280', padding: '16px 0', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -729,7 +921,7 @@ out center;`;
                 onKeyDown={handleSearch}
               />
               <div className="divider" />
-              <button className="filter-icon-btn"><SlidersHorizontal size={18} color="#2563EB" /></button>
+              <button className="filter-icon-btn" onClick={() => setFilterOpen(true)}><SlidersHorizontal size={18} color="#2563EB" /></button>
             </div>
 
             {/* Quick Home / Work Buttons */}
@@ -848,3 +1040,4 @@ out center;`;
 }
 
 export default App;
+
